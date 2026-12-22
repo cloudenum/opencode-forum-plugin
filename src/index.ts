@@ -1,4 +1,6 @@
-import { Plugin } from "@opencode/plugin"
+import { readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { Plugin, Skill } from "@opencode/plugin"
 
 type Topic = { name: string; description: string; time: number }
 type ForumMessage = { id: string; time: number; session: string; agent: string; text: string; replyTo?: string }
@@ -328,6 +330,29 @@ export default Plugin.define({
         },
       })
     })
+
+    // Ship the skill with the plugin so a package install needs no file copying.
+    // ../skills resolves to <config>/opencode/skills for a plugins/forum.ts install
+    // and to <package>/skills for a package install.
+    const skillFile = fileURLToPath(new URL("../skills/forum/SKILL.md", import.meta.url))
+    let skillRaw: string | undefined
+    try {
+      skillRaw = readFileSync(skillFile, "utf8")
+    } catch {}
+    const skillMatch = skillRaw?.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/)
+    if (skillMatch) {
+      const field = (name: string) => skillMatch[1].match(new RegExp(`^${name}:\\s*(.+)$`, "m"))?.[1]?.trim() ?? ""
+      await ctx.skill.transform((editor) => {
+        if (editor.get("forum")) return
+        editor.add({
+          id: Skill.ID.make("forum"),
+          name: Skill.Name.make(field("name") || "Forum"),
+          description: field("description"),
+          path: Skill.Info.fields.path.make(skillFile),
+          content: skillMatch[2],
+        })
+      })
+    }
 
     await ctx.session.hook("context", async (event) => {
       const subPrefix = `${SUB_PREFIX}${event.sessionID}/`

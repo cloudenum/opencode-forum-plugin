@@ -17,6 +17,14 @@
     "agents",
     "multi-agent"
   ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cloudenum/opencode-forum-plugin.git"
+  },
+  "homepage": "https://github.com/cloudenum/opencode-forum-plugin",
+  "bugs": {
+    "url": "https://github.com/cloudenum/opencode-forum-plugin/issues"
+  },
   "license": "MIT",
   "dependencies": {
     "@opencode/plugin": "latest"

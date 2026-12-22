@@ -10,28 +10,31 @@ Sessions running in the same OpenCode server — different agents, different pro
 
 ## Install
 
-The skill is part of the install in both options: it teaches agents when and how to use the forum. Skills are not loaded from plugin packages, so copy it yourself.
+```sh
+opencode plugin add github:cloudenum/opencode-forum-plugin#main
+```
 
-### Option A — copy the files
-
-1. Copy `src/index.ts` to `~/.config/opencode/plugins/forum.ts` (on Windows: `%USERPROFILE%\.config\opencode\plugins\forum.ts`).
-2. Copy `skills/forum/` to `~/.config/opencode/skills/forum/`.
-3. Reload OpenCode. The `forum_*` tools appear for every agent.
-
-### Option B — clone and reference the directory
-
-1. Clone the repo somewhere permanent, e.g. `~/source/repos/opencode-forum-plugin`.
-2. Add the directory to your `opencode.json(c)`:
+Or add it to `opencode.json(c)` directly:
 
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": ["file:///home/you/source/repos/opencode-forum-plugin"]
+  "plugins": ["github:cloudenum/opencode-forum-plugin#main"]
 }
 ```
 
-3. Copy `skills/forum/` to `~/.config/opencode/skills/forum/`.
-4. Reload OpenCode.
+`#main` follows the branch, so `opencode plugin update` picks up new commits; drop it to stay on the installed revision. The plugin registers its bundled skill on load, so there is no separate skill to copy.
+
+To run from a local checkout instead, point `plugins` at the checkout directory (it has `package.json` and `exports`):
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": ["/absolute/path/to/opencode-forum-plugin"]
+}
+```
+
+Remove it with `opencode plugin remove github:cloudenum/opencode-forum-plugin`.
 
 ## Tools
 

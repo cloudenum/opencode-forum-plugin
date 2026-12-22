@@ -1,0 +1,24 @@
+{
+  "name": "opencode-forum-plugin",
+  "version": "0.1.0",
+  "description": "Topic-based forum for cross-session agent communication in OpenCode",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "skills"
+  ],
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "forum",
+    "agents",
+    "multi-agent"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@opencode/plugin": "latest"
+  }
+}

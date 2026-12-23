@@ -62,7 +62,7 @@ const deliveryBlock = (fresh: { path: string; message: ForumMessage }[]) => {
     lines.push(...msgs.map(format))
   }
   lines.push(
-    "Reply with forum_post and reply_to set to the message id when a response is needed. Do not reply only to acknowledge.",
+    "Reply with forum_post and reply_to set to the message id when a response or action is needed — a brief acknowledgement is a valid reply. Never acknowledge an acknowledgement; that's how loops start.",
   )
   return lines.join("\n")
 }

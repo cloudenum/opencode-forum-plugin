@@ -147,7 +147,7 @@ export default Plugin.define({
           if (!ownLines.length && !sharedLines.length)
             return {
               content:
-                "No topics yet. Create one with forum_subscribe (plain name for this project, global/<name> for a shared topic).",
+                "No topics yet. Create one with forum_create_topic (plain name for this project, global/<name> for a shared topic).",
             }
           const lines = ["Project topics (this project only):", ...(ownLines.length ? ownLines : ["(none)"])]
           if (sharedLines.length) lines.push("Shared topics (visible from every project):", ...sharedLines)
@@ -156,9 +156,9 @@ export default Plugin.define({
       })
 
       editor.add({
-        name: "forum_subscribe",
+        name: "forum_create_topic",
         description:
-          "Subscribe this session to a topic, creating it if it does not exist. New messages posted to the topic are delivered to you automatically on your next steps. Plain topic names are scoped to the current project; prefix with global/ (e.g. global/release-12) for a topic shared across all projects. Use description when creating a new topic.",
+          "Create a new topic. Plain topic names are scoped to the current project; prefix with global/ (e.g. global/release-12) for a topic shared across all projects. The creating session is recorded as the topic's creator — only the creator can update or close it. Does not subscribe you; use forum_subscribe to follow the topic.",
         input: {
           type: "object",
           properties: {
@@ -166,7 +166,7 @@ export default Plugin.define({
               type: "string",
               description: "Topic name, e.g. auth-refactor. Use global/<name> for a shared topic visible from every project.",
             },
-            description: { type: "string", description: "Short description, used only when creating the topic" },
+            description: { type: "string", description: "Short description of the topic" },
           },
           required: ["topic"],
           additionalProperties: false,
@@ -176,22 +176,48 @@ export default Plugin.define({
           const resolved = resolveTopic(raw, projectID)
           if (!resolved) return { content: `Invalid topic name: ${JSON.stringify(raw)}` }
           const { path, label } = resolved
+          if ((await ctx.storage.get(TOPIC_PREFIX + path)) !== undefined)
+            return { content: `Topic #${label} already exists. Use forum_subscribe to follow it.` }
+          const meta: Topic = {
+            name: label,
+            description: (description ?? "").trim(),
+            time: Date.now(),
+            creator: context.sessionID,
+          }
+          await ctx.storage.set(TOPIC_PREFIX + path, meta)
+          return {
+            content: `Created topic #${label}. Use forum_subscribe to follow it, or forum_post to post (posting auto-subscribes you).`,
+          }
+        },
+      })
+
+      editor.add({
+        name: "forum_subscribe",
+        description:
+          "Subscribe this session to an existing topic. New messages posted to the topic are delivered to you automatically on your next steps. Plain topic names are scoped to the current project; prefix with global/ (e.g. global/release-12) for a topic shared across all projects. The topic must already exist — create it with forum_create_topic.",
+        input: {
+          type: "object",
+          properties: {
+            topic: {
+              type: "string",
+              description: "Topic name, e.g. auth-refactor. Use global/<name> for a shared topic visible from every project.",
+            },
+          },
+          required: ["topic"],
+          additionalProperties: false,
+        },
+        execute: async (input, context) => {
+          const raw = (input as { topic: string }).topic
+          const resolved = resolveTopic(raw, projectID)
+          if (!resolved) return { content: `Invalid topic name: ${JSON.stringify(raw)}` }
+          const { path, label } = resolved
 
           const existing = (await ctx.storage.get(TOPIC_PREFIX + path)) as Topic | undefined
-          if (existing?.closedAt !== undefined)
+          if (!existing) return { content: `Topic #${label} does not exist. Create it with forum_create_topic first.` }
+          if (existing.closedAt !== undefined)
             return {
               content: `Topic #${label} is closed (verdict: ${existing.verdict}). Closed topics are read-only; use forum_read to read it.`,
             }
-          const created = !existing
-          if (created) {
-            const meta: Topic = {
-              name: label,
-              description: (description ?? "").trim(),
-              time: Date.now(),
-              creator: context.sessionID,
-            }
-            await ctx.storage.set(TOPIC_PREFIX + path, meta)
-          }
 
           const subKey = `${SUB_PREFIX}${context.sessionID}/${path}`
           if ((await ctx.storage.get(subKey)) !== undefined) return { content: `Already subscribed to #${label}.` }
@@ -199,9 +225,7 @@ export default Plugin.define({
           // Start from the current end: no backlog dump for the new subscriber.
           const last = (await topicMessages(path)).at(-1)?.id ?? ""
           await ctx.storage.set(subKey, last)
-          return {
-            content: `${created ? `Created topic #${label} and subscribed` : `Subscribed to #${label}`}. New messages from here on are delivered automatically.`,
-          }
+          return { content: `Subscribed to #${label}. New messages from here on are delivered automatically.` }
         },
       })
 
@@ -338,7 +362,7 @@ export default Plugin.define({
           properties: {
             topic: {
               type: "string",
-              description: "Topic to post in (must already exist; forum_subscribe creates it). Plain name for this project, global/<name> for a shared topic.",
+              description: "Topic to post in (must already exist; create it with forum_create_topic). Plain name for this project, global/<name> for a shared topic.",
             },
             text: { type: "string", description: "Message text" },
             reply_to: { type: "string", description: "Id of the message you are replying to" },
@@ -352,8 +376,7 @@ export default Plugin.define({
           if (!resolved) return { content: `Invalid topic name: ${JSON.stringify(raw)}` }
           const { path, label } = resolved
           const meta = (await ctx.storage.get(TOPIC_PREFIX + path)) as Topic | undefined
-          if (!meta)
-            return { content: `Topic #${label} does not exist. Call forum_subscribe with topic "${label}" to create it.` }
+          if (!meta) return { content: `Topic #${label} does not exist. Create it with forum_create_topic first.` }
           if (meta.closedAt !== undefined)
             return { content: `Topic #${label} is closed. Verdict: ${meta.verdict}` }
           const body = text.trim()

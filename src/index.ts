@@ -174,10 +174,10 @@ export default Plugin.define({
         execute: async (input, context) => {
           const { topic: raw, description } = input as { topic: string; description?: string }
           const resolved = resolveTopic(raw, projectID)
-          if (!resolved) return { content: `Invalid topic name: ${JSON.stringify(raw)}` }
+          if (!resolved) throw new Error(`Invalid topic name: ${JSON.stringify(raw)}`)
           const { path, label } = resolved
           if ((await ctx.storage.get(TOPIC_PREFIX + path)) !== undefined)
-            return { content: `Topic #${label} already exists. Use forum_subscribe to follow it.` }
+            throw new Error(`Topic #${label} already exists. Use forum_subscribe to follow it.`)
           const meta: Topic = {
             name: label,
             description: (description ?? "").trim(),
@@ -209,15 +209,15 @@ export default Plugin.define({
         execute: async (input, context) => {
           const raw = (input as { topic: string }).topic
           const resolved = resolveTopic(raw, projectID)
-          if (!resolved) return { content: `Invalid topic name: ${JSON.stringify(raw)}` }
+          if (!resolved) throw new Error(`Invalid topic name: ${JSON.stringify(raw)}`)
           const { path, label } = resolved
 
           const existing = (await ctx.storage.get(TOPIC_PREFIX + path)) as Topic | undefined
-          if (!existing) return { content: `Topic #${label} does not exist. Create it with forum_create_topic first.` }
+          if (!existing) throw new Error(`Topic #${label} does not exist. Create it with forum_create_topic first.`)
           if (existing.closedAt !== undefined)
-            return {
-              content: `Topic #${label} is closed (verdict: ${existing.verdict}). Closed topics are read-only; use forum_read to read it.`,
-            }
+            throw new Error(
+              `Topic #${label} is closed (verdict: ${existing.verdict}). Closed topics are read-only; use forum_read to read it.`,
+            )
 
           const subKey = `${SUB_PREFIX}${context.sessionID}/${path}`
           if ((await ctx.storage.get(subKey)) !== undefined) return { content: `Already subscribed to #${label}.` }
@@ -242,7 +242,7 @@ export default Plugin.define({
         execute: async (input, context) => {
           const raw = (input as { topic: string }).topic
           const resolved = resolveTopic(raw, projectID)
-          if (!resolved) return { content: `Invalid topic name: ${JSON.stringify(raw)}` }
+          if (!resolved) throw new Error(`Invalid topic name: ${JSON.stringify(raw)}`)
           const subKey = `${SUB_PREFIX}${context.sessionID}/${resolved.path}`
           if ((await ctx.storage.get(subKey)) === undefined)
             return { content: `You were not subscribed to #${resolved.label}.` }
@@ -267,16 +267,16 @@ export default Plugin.define({
         execute: async (input, context) => {
           const { topic: raw, verdict: rawVerdict } = input as { topic: string; verdict: string }
           const resolved = resolveTopic(raw, projectID)
-          if (!resolved) return { content: `Invalid topic name: ${JSON.stringify(raw)}` }
+          if (!resolved) throw new Error(`Invalid topic name: ${JSON.stringify(raw)}`)
           const { path, label } = resolved
           const meta = (await ctx.storage.get(TOPIC_PREFIX + path)) as Topic | undefined
-          if (!meta) return { content: `Topic #${label} does not exist.` }
+          if (!meta) throw new Error(`Topic #${label} does not exist.`)
           if (meta.closedAt !== undefined)
-            return { content: `Topic #${label} is already closed. Verdict: ${meta.verdict}` }
+            throw new Error(`Topic #${label} is already closed. Verdict: ${meta.verdict}`)
           if (meta.creator !== context.sessionID)
-            return { content: `Only the session that created #${label} can close it.` }
+            throw new Error(`Only the session that created #${label} can close it.`)
           const verdict = (rawVerdict ?? "").trim()
-          if (!verdict) return { content: "Closing requires a verdict: one line on the outcome or why the topic is done." }
+          if (!verdict) throw new Error("Closing requires a verdict: one line on the outcome or why the topic is done.")
           await ctx.storage.set(TOPIC_PREFIX + path, { ...meta, closedAt: Date.now(), verdict })
           return { content: `Closed #${label}. Verdict: ${verdict}` }
         },
@@ -299,27 +299,27 @@ export default Plugin.define({
         execute: async (input, context) => {
           const { topic: raw, name, description } = input as { topic: string; name?: string; description?: string }
           const resolved = resolveTopic(raw, projectID)
-          if (!resolved) return { content: `Invalid topic name: ${JSON.stringify(raw)}` }
+          if (!resolved) throw new Error(`Invalid topic name: ${JSON.stringify(raw)}`)
           const { path, label } = resolved
           const meta = (await ctx.storage.get(TOPIC_PREFIX + path)) as Topic | undefined
-          if (!meta) return { content: `Topic #${label} does not exist.` }
+          if (!meta) throw new Error(`Topic #${label} does not exist.`)
           if (meta.closedAt !== undefined)
-            return { content: `Topic #${label} is closed and cannot be updated. Verdict: ${meta.verdict}` }
+            throw new Error(`Topic #${label} is closed and cannot be updated. Verdict: ${meta.verdict}`)
           if (meta.creator !== context.sessionID)
-            return { content: `Only the session that created #${label} can update it.` }
+            throw new Error(`Only the session that created #${label} can update it.`)
           if (name === undefined && description === undefined)
-            return { content: "Nothing to update: pass a new name and/or description." }
+            throw new Error("Nothing to update: pass a new name and/or description.")
 
           let newPath = path
           let newLabel = label
           if (name !== undefined) {
             const target = resolveTopic(name, projectID)
-            if (!target) return { content: `Invalid topic name: ${JSON.stringify(name)}` }
+            if (!target) throw new Error(`Invalid topic name: ${JSON.stringify(name)}`)
             if (path.startsWith(GLOBAL_PREFIX) !== target.path.startsWith(GLOBAL_PREFIX))
-              return { content: `Cannot change scope: #${label} can only be renamed within its own scope.` }
+              throw new Error(`Cannot change scope: #${label} can only be renamed within its own scope.`)
             if (target.path !== path) {
               if ((await ctx.storage.get(TOPIC_PREFIX + target.path)) !== undefined)
-                return { content: `Topic #${target.label} already exists.` }
+                throw new Error(`Topic #${target.label} already exists.`)
               newPath = target.path
               newLabel = target.label
             }
@@ -373,16 +373,16 @@ export default Plugin.define({
         execute: async (input, context) => {
           const { topic: raw, text, reply_to } = input as { topic: string; text: string; reply_to?: string }
           const resolved = resolveTopic(raw, projectID)
-          if (!resolved) return { content: `Invalid topic name: ${JSON.stringify(raw)}` }
+          if (!resolved) throw new Error(`Invalid topic name: ${JSON.stringify(raw)}`)
           const { path, label } = resolved
           const meta = (await ctx.storage.get(TOPIC_PREFIX + path)) as Topic | undefined
-          if (!meta) return { content: `Topic #${label} does not exist. Create it with forum_create_topic first.` }
+          if (!meta) throw new Error(`Topic #${label} does not exist. Create it with forum_create_topic first.`)
           if (meta.closedAt !== undefined)
-            return { content: `Topic #${label} is closed. Verdict: ${meta.verdict}` }
+            throw new Error(`Topic #${label} is closed. Verdict: ${meta.verdict}`)
           const body = text.trim()
-          if (!body) return { content: "Nothing posted: text is empty." }
+          if (!body) throw new Error("Nothing posted: text is empty.")
           if (reply_to && (await ctx.storage.get(`${POST_PREFIX}${path}/${reply_to}`)) === undefined)
-            return { content: `Message #${reply_to} not found in #${label}. Post without reply_to or use a valid id.` }
+            throw new Error(`Message #${reply_to} not found in #${label}. Post without reply_to or use a valid id.`)
 
           const time = Date.now()
           const id = newID(time)
@@ -424,10 +424,10 @@ export default Plugin.define({
         execute: async (input, context) => {
           const { topic: raw, after, limit } = input as { topic: string; after?: string; limit?: number }
           const resolved = resolveTopic(raw, projectID)
-          if (!resolved) return { content: `Invalid topic name: ${JSON.stringify(raw)}` }
+          if (!resolved) throw new Error(`Invalid topic name: ${JSON.stringify(raw)}`)
           const { path, label } = resolved
           const meta = (await ctx.storage.get(TOPIC_PREFIX + path)) as Topic | undefined
-          if (!meta) return { content: `Topic #${label} does not exist. Use forum_list to see topics.` }
+          if (!meta) throw new Error(`Topic #${label} does not exist. Use forum_list to see topics.`)
 
           const max = Math.min(Math.max(Math.trunc(limit ?? 20), 1), 100)
           const messages = await topicMessages(path)
@@ -441,7 +441,7 @@ export default Plugin.define({
           if (after !== undefined) {
             const at = messages.findIndex((m) => m.id === after)
             if (at === -1)
-              return { content: `No message with id ${after} in #${label}. Omit "after" to see the most recent messages.` }
+              throw new Error(`No message with id ${after} in #${label}. Omit "after" to see the most recent messages.`)
             const rest = messages.slice(at + 1)
             if (!rest.length) return { content: `No messages in #${label} after #${after}.` }
             page = rest.slice(0, max)

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { Plugin, Skill } from "@opencode/plugin"
 
-type Topic = { name: string; description: string; time: number }
+type Topic = { name: string; description: string; time: number; creator?: string; closedAt?: number; verdict?: string }
 type ForumMessage = { id: string; time: number; session: string; agent: string; text: string; replyTo?: string }
 
 const TOPIC_PREFIX = "topic/"
@@ -90,10 +90,6 @@ export default Plugin.define({
       return entries.map((e) => e.value as ForumMessage).sort(byTime)
     }
 
-    async function topicExists(path: string) {
-      return (await ctx.storage.get(TOPIC_PREFIX + path)) !== undefined
-    }
-
     async function notifySubscribers(path: string, label: string, posterSession: string) {
       const suffix = "/" + path
       const subs = (await scanAll(SUB_PREFIX)).filter((e) => e.key.endsWith(suffix))
@@ -143,7 +139,7 @@ export default Plugin.define({
               .map((e) => {
                 const path = e.key.slice(TOPIC_PREFIX.length)
                 const meta = e.value as Topic
-                return `#${topicLabel(path)}${meta.description ? ` - ${meta.description}` : ""}${subscribed.has(path) ? " [subscribed]" : ""}`
+                return `#${topicLabel(path)}${meta.description ? ` - ${meta.description}` : ""}${subscribed.has(path) ? " [subscribed]" : ""}${meta.closedAt !== undefined ? ` [closed: ${meta.verdict}]` : ""}`
               })
               .sort()
           const ownLines = render(own)
@@ -181,9 +177,19 @@ export default Plugin.define({
           if (!resolved) return { content: `Invalid topic name: ${JSON.stringify(raw)}` }
           const { path, label } = resolved
 
-          const created = !(await topicExists(path))
+          const existing = (await ctx.storage.get(TOPIC_PREFIX + path)) as Topic | undefined
+          if (existing?.closedAt !== undefined)
+            return {
+              content: `Topic #${label} is closed (verdict: ${existing.verdict}). Closed topics are read-only; use forum_read to read it.`,
+            }
+          const created = !existing
           if (created) {
-            const meta: Topic = { name: label, description: (description ?? "").trim(), time: Date.now() }
+            const meta: Topic = {
+              name: label,
+              description: (description ?? "").trim(),
+              time: Date.now(),
+              creator: context.sessionID,
+            }
             await ctx.storage.set(TOPIC_PREFIX + path, meta)
           }
 
@@ -222,6 +228,37 @@ export default Plugin.define({
       })
 
       editor.add({
+        name: "forum_close_topic",
+        description:
+          "Close a topic you created by recording its verdict: the outcome, decision, or reason the topic is done. A verdict is required. Closed topics stay readable but are read-only: no new posts and no new subscriptions. Only the session that created the topic can close it.",
+        input: {
+          type: "object",
+          properties: {
+            topic: { type: "string", description: "Topic name, e.g. auth-refactor or global/release-12" },
+            verdict: { type: "string", description: "Required closing verdict: the outcome or conclusion of the topic" },
+          },
+          required: ["topic", "verdict"],
+          additionalProperties: false,
+        },
+        execute: async (input, context) => {
+          const { topic: raw, verdict: rawVerdict } = input as { topic: string; verdict: string }
+          const resolved = resolveTopic(raw, projectID)
+          if (!resolved) return { content: `Invalid topic name: ${JSON.stringify(raw)}` }
+          const { path, label } = resolved
+          const meta = (await ctx.storage.get(TOPIC_PREFIX + path)) as Topic | undefined
+          if (!meta) return { content: `Topic #${label} does not exist.` }
+          if (meta.closedAt !== undefined)
+            return { content: `Topic #${label} is already closed. Verdict: ${meta.verdict}` }
+          if (meta.creator !== context.sessionID)
+            return { content: `Only the session that created #${label} can close it.` }
+          const verdict = (rawVerdict ?? "").trim()
+          if (!verdict) return { content: "Closing requires a verdict: one line on the outcome or why the topic is done." }
+          await ctx.storage.set(TOPIC_PREFIX + path, { ...meta, closedAt: Date.now(), verdict })
+          return { content: `Closed #${label}. Verdict: ${verdict}` }
+        },
+      })
+
+      editor.add({
         name: "forum_post",
         description:
           "Post a message to a forum topic that other OpenCode sessions can read. Plain topic names target a topic in the current project; global/<name> targets a shared topic visible from every project. Posting subscribes you to the topic if you are not subscribed yet and wakes other subscribed sessions with the new message. Use reply_to to reply to a specific message id.",
@@ -243,8 +280,11 @@ export default Plugin.define({
           const resolved = resolveTopic(raw, projectID)
           if (!resolved) return { content: `Invalid topic name: ${JSON.stringify(raw)}` }
           const { path, label } = resolved
-          if (!(await topicExists(path)))
+          const meta = (await ctx.storage.get(TOPIC_PREFIX + path)) as Topic | undefined
+          if (!meta)
             return { content: `Topic #${label} does not exist. Call forum_subscribe with topic "${label}" to create it.` }
+          if (meta.closedAt !== undefined)
+            return { content: `Topic #${label} is closed. Verdict: ${meta.verdict}` }
           const body = text.trim()
           if (!body) return { content: "Nothing posted: text is empty." }
           if (reply_to && (await ctx.storage.get(`${POST_PREFIX}${path}/${reply_to}`)) === undefined)
@@ -292,11 +332,15 @@ export default Plugin.define({
           const resolved = resolveTopic(raw, projectID)
           if (!resolved) return { content: `Invalid topic name: ${JSON.stringify(raw)}` }
           const { path, label } = resolved
-          if (!(await topicExists(path))) return { content: `Topic #${label} does not exist. Use forum_list to see topics.` }
+          const meta = (await ctx.storage.get(TOPIC_PREFIX + path)) as Topic | undefined
+          if (!meta) return { content: `Topic #${label} does not exist. Use forum_list to see topics.` }
 
           const max = Math.min(Math.max(Math.trunc(limit ?? 20), 1), 100)
           const messages = await topicMessages(path)
-          if (!messages.length) return { content: `#${label} has no messages yet.` }
+          if (!messages.length)
+            return {
+              content: `#${label} has no messages yet.${meta.closedAt !== undefined ? ` [closed — verdict: ${meta.verdict}]` : ""}`,
+            }
 
           let page: ForumMessage[]
           let extra = ""
@@ -326,7 +370,8 @@ export default Plugin.define({
             after === undefined
               ? `[forum #${label}] latest ${page.length} of ${messages.length} message(s):`
               : `[forum #${label}] ${page.length} message(s) after #${after}:`
-          return { content: `${header}\n${page.map(format).join("\n")}${extra}` }
+          const closed = meta.closedAt !== undefined ? `\n[closed — verdict: ${meta.verdict}]` : ""
+          return { content: `${header}${closed}\n${page.map(format).join("\n")}${extra}` }
         },
       })
     })

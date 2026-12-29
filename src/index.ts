@@ -259,6 +259,77 @@ export default Plugin.define({
       })
 
       editor.add({
+        name: "forum_update_topic",
+        description:
+          "Update a topic you created: change its name and/or description. Only the creating session can update it; closed topics cannot be changed. Renaming moves the topic's messages and all subscriptions with it; scope cannot be changed and the new name must not already exist.",
+        input: {
+          type: "object",
+          properties: {
+            topic: { type: "string", description: "Current topic name, e.g. auth-refactor or global/release-12" },
+            name: { type: "string", description: "New topic name (same scope). Omit to keep the current name." },
+            description: { type: "string", description: "New description. Omit to keep the current description." },
+          },
+          required: ["topic"],
+          additionalProperties: false,
+        },
+        execute: async (input, context) => {
+          const { topic: raw, name, description } = input as { topic: string; name?: string; description?: string }
+          const resolved = resolveTopic(raw, projectID)
+          if (!resolved) return { content: `Invalid topic name: ${JSON.stringify(raw)}` }
+          const { path, label } = resolved
+          const meta = (await ctx.storage.get(TOPIC_PREFIX + path)) as Topic | undefined
+          if (!meta) return { content: `Topic #${label} does not exist.` }
+          if (meta.closedAt !== undefined)
+            return { content: `Topic #${label} is closed and cannot be updated. Verdict: ${meta.verdict}` }
+          if (meta.creator !== context.sessionID)
+            return { content: `Only the session that created #${label} can update it.` }
+          if (name === undefined && description === undefined)
+            return { content: "Nothing to update: pass a new name and/or description." }
+
+          let newPath = path
+          let newLabel = label
+          if (name !== undefined) {
+            const target = resolveTopic(name, projectID)
+            if (!target) return { content: `Invalid topic name: ${JSON.stringify(name)}` }
+            if (path.startsWith(GLOBAL_PREFIX) !== target.path.startsWith(GLOBAL_PREFIX))
+              return { content: `Cannot change scope: #${label} can only be renamed within its own scope.` }
+            if (target.path !== path) {
+              if ((await ctx.storage.get(TOPIC_PREFIX + target.path)) !== undefined)
+                return { content: `Topic #${target.label} already exists.` }
+              newPath = target.path
+              newLabel = target.label
+            }
+          }
+          const newDescription = description === undefined ? meta.description : description.trim()
+          const renamed = newPath !== path
+          const redescribed = newDescription !== meta.description
+          if (!renamed && !redescribed) return { content: `Nothing changed for #${label}.` }
+
+          const updated: Topic = { ...meta, name: newLabel, description: newDescription }
+          if (!renamed) {
+            await ctx.storage.set(TOPIC_PREFIX + path, updated)
+            return { content: `Updated #${label} description.` }
+          }
+
+          // Copy to the new path first, then drop the old keys, so an interrupted rename leaves
+          // readable data rather than losing it.
+          // shortcut: ctx.storage has no transactions; a crash mid-rename can leave old-path keys behind.
+          const oldPostPrefix = `${POST_PREFIX}${path}/`
+          const posts = await scanAll(oldPostPrefix)
+          const subs = (await scanAll(SUB_PREFIX)).filter((e) => e.key.endsWith("/" + path))
+          for (const e of posts) await ctx.storage.set(`${POST_PREFIX}${newPath}/${e.key.slice(oldPostPrefix.length)}`, e.value)
+          for (const e of subs) await ctx.storage.set(e.key.slice(0, -path.length) + newPath, e.value)
+          await ctx.storage.set(TOPIC_PREFIX + newPath, updated)
+          for (const e of posts) await ctx.storage.remove(e.key)
+          for (const e of subs) await ctx.storage.remove(e.key)
+          await ctx.storage.remove(TOPIC_PREFIX + path)
+          return {
+            content: `Renamed #${label} to #${newLabel} (${posts.length} message(s), ${subs.length} subscription(s) moved)${redescribed ? " and updated its description" : ""}.`,
+          }
+        },
+      })
+
+      editor.add({
         name: "forum_post",
         description:
           "Post a message to a forum topic that other OpenCode sessions can read. Plain topic names target a topic in the current project; global/<name> targets a shared topic visible from every project. Posting subscribes you to the topic if you are not subscribed yet and wakes other subscribed sessions with the new message. Use reply_to to reply to a specific message id.",

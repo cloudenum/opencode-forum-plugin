@@ -1,7 +1,7 @@
 {
   "name": "opencode-forum-plugin",
   "version": "0.1.0",
-  "description": "Topic-based forum for cross-session agent communication in OpenCode",
+  "description": "OpenCode V2 plugin for multi-agent coordination and cross-session messaging",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
@@ -13,7 +13,10 @@
   "keywords": [
     "opencode",
     "opencode-plugin",
+    "opencode-v2",
     "forum",
+    "cross-session-messaging",
+    "agent-coordination",
     "agents",
     "multi-agent"
   ],
